@@ -6617,6 +6617,49 @@ Refusal, 09IND264B = Migration); the Child Journey profile endpoint still
 returns correctly for a non-Live (Refusal) child, confirming this change
 does not break the existing Child Journey/profile functionality.
 
+**Test / Assessment filter replaced with an Excel-style multi-select
+(2026-12-16, `MasterTracker.tsx`/`app.css` only - frontend presentation
+change, no backend/API/REDCap/completion-logic change):** the old
+single-select "All Tests" dropdown was replaced with a checkbox dropdown
+(`TestMultiSelectDropdown`) - all 10 instruments listed, Select All/Clear/
+Apply actions (selections are staged locally and only committed on Apply,
+or discarded on outside-click), multiple tests selectable at once. The
+trigger button shows "All Tests" when every instrument is selected, "No
+Tests Selected" when none is, otherwise "N Selected". Default selection is
+every instrument (same default as the old "All Tests" option).
+- **Column visibility**: the main tracker table now renders only the
+  selected instruments' columns (`visibleInstrumentColumns`, a `useMemo`
+  filter over the existing `INSTRUMENT_COLUMNS`) - UID/Child ID, Child
+  Status, Overall Progress, AVI Files and Actions always remain, even when
+  zero instruments are selected (confirmed live: 5 columns remain in that
+  case). The Child Journey panel's own collapsed "Assessment Status
+  Details" matrix is unaffected - it always shows all 10 instruments for
+  that one child, regardless of the tracker's column selection.
+- **Status filter composition** (`matchesStatusFilter()`): when every
+  instrument is selected (the default) or none is, behaves exactly as
+  before (overall status across all instruments - byte-for-byte the same
+  calculation, `overallState()`/`childCounts()` untouched). For a genuine
+  subset, a child matches the Complete/In Progress/Not Started filter if
+  **any** of the selected instruments has that status - the two filters
+  compose rather than one replacing the other.
+- Search (UID), the assessment Status filter (Complete/In Progress/Not
+  Started), Child Status filtering, and Reset are all unchanged in
+  behaviour - Reset now also restores the multi-select to "every
+  instrument selected" and is disabled under the same "nothing to reset"
+  condition as before, extended to include this filter.
+- No backend file, API contract, REDCap field mapping, or assessment-
+  completion calculation was touched for this change.
+Verified: frontend `tsc -b`/`npm run build` succeed (backend untouched,
+232/232 still passing, not re-run since no backend file changed).
+Live-verified via a headless-browser pass against a local backend + live
+dev server, both themes: default state shows 15 header columns (5 fixed +
+10 instruments); selecting 2 instruments + Apply shows 7 columns and a "2
+Selected" trigger label; Clear + Apply shows 5 columns (instrument columns
+hidden, UID/Child Status/Overall Progress/AVI Files/Actions retained) and
+"No Tests Selected"; Reset restores "All Tests" and 15 columns; Select All
++ Apply also restores "All Tests"; dropdown renders correctly and legibly
+in both light and dark themes with zero console errors.
+
 ---
 
 ## SSRS DASHBOARD MODULE - IMPLEMENTED 2026-11-03

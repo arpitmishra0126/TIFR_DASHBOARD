@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { exportActiveCasesCsv, getChildProfile, getRegistry } from "../api/dashboard";
 import DataLoadError from "../components/DataLoadError";
@@ -108,6 +108,108 @@ const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "in_progress", label: "In Progress" },
   { value: "not_started", label: "Not Started" },
 ];
+
+const ALL_TEST_KEYS = INSTRUMENT_COLUMNS.map((col) => col.key);
+
+/** Whether a child matches the Complete/In Progress/Not Started filter,
+ * given the current Test / Assessment multi-selection. When every test is
+ * selected (the default) or none is, this is identical to the original
+ * single-select behaviour (overall status across all instruments). For a
+ * genuine subset, a child matches if ANY of the selected instruments has
+ * that status - the Status filter and the multi-select compose, they don't
+ * replace one another. */
+function matchesStatusFilter(child: RegistryChild, statusFilter: StatusFilter, selectedTests: string[]): boolean {
+  if (statusFilter === "all") return true;
+  if (selectedTests.length === 0 || selectedTests.length === ALL_TEST_KEYS.length) {
+    return overallState(child) === statusFilter;
+  }
+  return selectedTests.some((key) => cellStatus(child, key) === statusFilter);
+}
+
+/** Excel-style multi-select checkbox dropdown for the Test / Assessment
+ * filter. Selections are staged locally (`pending`) and only committed via
+ * Apply, or discarded on outside-click - the committed `selected` value
+ * (owned by the parent) is what actually drives filtering/column
+ * visibility. */
+function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; onApply: (keys: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<string[]>(selected);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function handleOutsideClick(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [open]);
+
+  function openDropdown() {
+    setPending(selected);
+    setOpen((prev) => !prev);
+  }
+
+  function toggleOne(key: string) {
+    setPending((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  }
+
+  const buttonLabel =
+    selected.length === ALL_TEST_KEYS.length ? "All Tests" : selected.length === 0 ? "No Tests Selected" : `${selected.length} Selected`;
+
+  return (
+    <div className="mt-test-multiselect" ref={containerRef}>
+      <button
+        type="button"
+        className="ats-pstatus-select mt-test-multiselect-trigger"
+        onClick={openDropdown}
+        aria-haspopup="true"
+        aria-expanded={open}
+      >
+        {buttonLabel}
+        <span className="mt-test-multiselect-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div className="mt-test-multiselect-panel">
+          <div className="mt-test-multiselect-actions">
+            <button type="button" className="mt-test-multiselect-link" onClick={() => setPending(ALL_TEST_KEYS)}>
+              Select All
+            </button>
+            <button type="button" className="mt-test-multiselect-link" onClick={() => setPending([])}>
+              Clear
+            </button>
+          </div>
+          <ul className="mt-test-multiselect-list">
+            {INSTRUMENT_COLUMNS.map((col) => (
+              <li key={col.key}>
+                <label>
+                  <input type="checkbox" checked={pending.includes(col.key)} onChange={() => toggleOne(col.key)} />
+                  {col.label}
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-test-multiselect-footer">
+            <button
+              type="button"
+              className="mt-test-multiselect-apply"
+              onClick={() => {
+                onApply(pending);
+                setOpen(false);
+              }}
+            >
+              Apply
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Registration Form's `baby_status` field, mapped server-side from its
  * stored REDCap code (classify_child_status - 1=Live/2=Dead/3=Refusal/
@@ -418,7 +520,9 @@ export default function MasterTracker() {
   const { version, lastUpdated } = useRefresh();
 
   const [search, setSearch] = useState("");
-  const [testFilter, setTestFilter] = useState<string>("all");
+  // Test / Assessment multi-select - defaults to every instrument selected
+  // ("All Tests"), same default as the old single-select's "all" option.
+  const [selectedTests, setSelectedTests] = useState<string[]>(ALL_TEST_KEYS);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [childStatusFilter, setChildStatusFilter] = useState<ChildStatusFilter>("all");
   const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
@@ -443,13 +547,18 @@ export default function MasterTracker() {
     return children.filter((child) => {
       if (needle && !child.redcap_child_id.toLowerCase().includes(needle)) return false;
       if (childStatusFilter !== "all" && child.child_status_category !== childStatusFilter) return false;
-      if (statusFilter !== "all") {
-        const status = testFilter === "all" ? overallState(child) : cellStatus(child, testFilter);
-        if (status !== statusFilter) return false;
-      }
+      if (!matchesStatusFilter(child, statusFilter, selectedTests)) return false;
       return true;
     });
-  }, [children, search, testFilter, statusFilter, childStatusFilter]);
+  }, [children, search, selectedTests, statusFilter, childStatusFilter]);
+
+  // Only the selected instruments' columns are shown in the tracker table -
+  // Overall Progress/AVI Files/Actions (and UID/Child Status) always stay.
+  // If nothing is selected, the instrument columns are simply hidden.
+  const visibleInstrumentColumns = useMemo(
+    () => INSTRUMENT_COLUMNS.filter((col) => selectedTests.includes(col.key)),
+    [selectedTests],
+  );
 
   const summary = useMemo(() => {
     const childStatusCounts: Record<ChildStatusCategory, number> = {
@@ -563,14 +672,7 @@ export default function MasterTracker() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Search by UID / Child ID"
         />
-        <select className="ats-pstatus-select" value={testFilter} onChange={(e) => setTestFilter(e.target.value)} aria-label="Test / Assessment">
-          <option value="all">All Tests</option>
-          {INSTRUMENT_COLUMNS.map((col) => (
-            <option key={col.key} value={col.key}>
-              {col.label}
-            </option>
-          ))}
-        </select>
+        <TestMultiSelectDropdown selected={selectedTests} onApply={setSelectedTests} />
         <select
           className="ats-pstatus-select"
           value={statusFilter}
@@ -602,10 +704,10 @@ export default function MasterTracker() {
         <button
           type="button"
           className="filter-bar-reset"
-          disabled={!search && testFilter === "all" && statusFilter === "all" && childStatusFilter === "all"}
+          disabled={!search && selectedTests.length === ALL_TEST_KEYS.length && statusFilter === "all" && childStatusFilter === "all"}
           onClick={() => {
             setSearch("");
-            setTestFilter("all");
+            setSelectedTests(ALL_TEST_KEYS);
             setStatusFilter("all");
             setChildStatusFilter("all");
           }}
@@ -625,7 +727,7 @@ export default function MasterTracker() {
               <th>UID / Child ID</th>
               <th>Child Status</th>
               <th>Overall Progress</th>
-              {INSTRUMENT_COLUMNS.map((col) => (
+              {visibleInstrumentColumns.map((col) => (
                 <th key={col.key} title={col.label}>
                   {col.short}
                 </th>
@@ -653,7 +755,7 @@ export default function MasterTracker() {
                     </div>
                     <ProportionBar value={complete} total={TOTAL_INSTRUMENTS} />
                   </td>
-                  {INSTRUMENT_COLUMNS.map((col) => (
+                  {visibleInstrumentColumns.map((col) => (
                     <td key={col.key} className="mt-status-td">
                       <StatusCell status={cellStatus(child, col.key)} />
                     </td>
@@ -671,7 +773,7 @@ export default function MasterTracker() {
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={INSTRUMENT_COLUMNS.length + 5} className="mt-empty-row">
+                <td colSpan={visibleInstrumentColumns.length + 5} className="mt-empty-row">
                   No children match the current search/filters.
                 </td>
               </tr>
