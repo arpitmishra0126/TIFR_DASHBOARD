@@ -6660,6 +6660,133 @@ hidden, UID/Child Status/Overall Progress/AVI Files/Actions retained) and
 + Apply also restores "All Tests"; dropdown renders correctly and legibly
 in both light and dark themes with zero console errors.
 
+**Registration Form added as a selectable/displayable column (2026-12-16,
+`MasterTracker.tsx`/`app.css` only - frontend presentation change, no
+backend file touched):** before implementing, the live REDCap instrument
+configuration (`REGISTRY_INSTRUMENT_ENTRIES` in
+`backend/app/ingestion/live_field_map.py` = `ALL_INSTRUMENTS` +
+`assessment_tool_status` + `anthropometry`) was inspected to confirm every
+relevant active study form is represented - it already lists exactly the
+11 confirmed-live forms CLAUDE.md's "CURRENT REDCAP INSTRUMENTS" section
+documents (Registration, SES, DSEQ, Child Illness History, PAQ-C, Dietary
+Intake, SSRS Parent/Child/Teacher, Assessment Tool Status, Anthropometry
+Assessment Form). `Registry.tsx`'s exported `INSTRUMENT_COLUMNS` (reused by
+the multi-select above) covered the other 10 but not Registration Form -
+it was the only gap found.
+- **New `TRACKER_INSTRUMENT_COLUMNS`** (`MasterTracker.tsx`) =
+  `[{key:"registration", short:"Reg", label:"Registration Form"}, ...INSTRUMENT_COLUMNS]`
+  - a Master-Tracker-only extension, not an edit to the shared
+  `INSTRUMENT_COLUMNS` itself (which also drives Registry.tsx's own table/
+  Quick Query instrument pickers - left completely untouched, so this
+  change cannot ripple into Registry). The multi-select dropdown's option
+  list and the table's `visibleInstrumentColumns` both now read from this
+  extended list; `ALL_TEST_KEYS` (11 keys) and the dropdown's "All
+  Forms"/"N Selected"/"No Forms Selected" label logic are unaffected
+  otherwise. Registration Form's own status column reuses the exact same
+  `instrument_status_detail["registration"]` map (already populated
+  server-side by the existing `REGISTRY_INSTRUMENT_ENTRIES`-driven
+  calculation in `live_dashboard_service.py` - no backend change was
+  needed) via the existing `cellStatus()` helper - no new completion
+  logic.
+- **Assessment-completion calculations deliberately NOT changed**:
+  `TOTAL_INSTRUMENTS`, `childCounts()`, `overallState()` still iterate the
+  original (un-extended) `INSTRUMENT_COLUMNS` (10 instruments) - Overall
+  Progress and the Fully Completed/In Progress/Not Started KPIs are
+  byte-for-byte unchanged, since Registration is a prerequisite step, not
+  one of the 10 assessment instruments those metrics count. The Child
+  Journey panel's own collapsed "Assessment Status Details" matrix is
+  likewise unchanged (still the original 10, no Registration row) - out of
+  scope for this task.
+- **Rename**: the dropdown's trigger-button text changed from "All
+  Tests"/"No Tests Selected" to **"All Forms"/"No Forms Selected"**
+  (`"N Selected"` unchanged) - text only, no behavior change.
+- No form in `REGISTRY_INSTRUMENT_ENTRIES` was found unmappable to tracker
+  status - all 11 already have a live completion field and resolve
+  correctly via `instrument_status_detail`.
+Verified: `tsc -b` clean, `npm run build` succeeds. Live-verified via a
+headless-browser pass against a local backend + live frontend dev server,
+both themes: the dropdown now lists all 11 forms (Registration Form first,
+then the original 10); selecting Registration Form alone shows exactly 6
+columns (UID/Child Status/Overall Progress/Reg/AVI Files/Actions) with its
+status dots reading real live `registration_form_complete` data; "All
+Forms"/"No Forms Selected" render correctly; Reset restores "All Forms"
+and all columns; zero console errors in dark mode (one incidental,
+non-reproducing 404 in a separate light-mode run, consistent with the
+same transient artifact already documented in the pass above - not traced
+to this change).
+
+**All three top-level filters converted to the same Excel-style
+multi-select pattern (2026-12-16, same day, `MasterTracker.tsx`/`app.css`
+only - frontend presentation/filtering change, no backend/API/REDCap
+change):** the Assessment Status dropdown (previously a plain `<select>`
+with a single Complete/In Progress/Not Started/All choice) and the Child
+Status dropdown (previously a plain `<select>` with a single Live/Dead/
+Refusal/Migration/Unknown/All Statuses choice) were both replaced with the
+same checkbox-based `MultiSelectDropdown` the Forms filter already used -
+all three filters are now visually and behaviourally identical (Select
+All/Clear/Apply, a trigger button reading "All ...", "N Selected", or "No
+... Selected").
+- **`TestMultiSelectDropdown` generalized into `MultiSelectDropdown`** -
+  takes `options`/`selected`/`onApply`/`allLabel`/`noneLabel`/`ariaLabel`
+  props instead of being hardcoded to the Forms list; the Forms dropdown
+  now passes `FORM_OPTIONS` (= `TRACKER_INSTRUMENT_COLUMNS` mapped to
+  `{key,label}`) explicitly, with no behavior change from before this
+  pass. The same component is reused for Assessment Status
+  (`STATUS_OPTIONS` = Complete/In Progress/Not Started, `allLabel="All
+  Statuses"`) and Child Status (`CHILD_STATUS_DROPDOWN_OPTIONS` =
+  Live/Dead/Refusal/Migration/Unknown, `allLabel="All Statuses"` too -
+  the two dropdowns intentionally share this label text since each is a
+  clearly separate, independently-labelled control in the filter row).
+- **State**: `statusFilter`/`childStatusFilter` (single-value, with an
+  `"all"` sentinel) were replaced by `selectedStatuses: TrackerStatus[]`/
+  `selectedChildStatuses: ChildStatusCategory[]` (arrays), both defaulting
+  to every option selected (`ALL_STATUS_KEYS`/`CHILD_STATUS_OPTIONS`) -
+  preserving the original unfiltered initial view exactly as before.
+- **Filtering logic preserved, generalized to OR-across-selection**: the
+  old `matchesStatusFilter()` (single status vs. the Forms selection) is
+  now `matchesSingleStatus()` (identical logic, same "all-or-none selected
+  forms -> overall status; a genuine forms-subset -> any selected form
+  matches" rule, unchanged) plus a new `matchesAnyStatus()` wrapper - every
+  status selected (the default) means no filtering at all (matches the old
+  single-select's "All" option byte-for-byte); none selected means no
+  child can match (standard Excel-filter semantics, consistent with
+  Forms' own "Clear -> hide all instrument columns" precedent); a genuine
+  subset is an OR across the selected statuses, each evaluated via the
+  unchanged `matchesSingleStatus()`. Child Status filtering is a direct
+  `selectedChildStatuses.includes(child.child_status_category)` check
+  (an array-membership generalization of the old single-value `===`
+  check) - the underlying `classify_child_status()`/
+  `child_status_category` mapping on the backend is completely untouched.
+- **Reset** now restores all three to full selection
+  (`ALL_TEST_KEYS`/`ALL_STATUS_KEYS`/`CHILD_STATUS_OPTIONS`) plus clearing
+  search - its `disabled` condition was extended to check all three
+  selections are full-length, not just the Forms one.
+No backend file, API contract, REDCap field mapping, or assessment-
+completion calculation was touched - confirmed via `git diff --stat` (only
+`MasterTracker.tsx` changed for this pass; `app.css`'s existing
+`.mt-test-multiselect*` rules needed no changes, since the same CSS
+classes are now shared by all three dropdowns instead of just one).
+Verified: `tsc -b` clean, `npm run build` succeeds. Live-verified via a
+headless-browser pass against a local backend + live frontend dev server
+(214 registered at time of check): default state shows "All Forms"/"All
+Statuses"/"All Statuses" and 214/214 children; Assessment Status ->
+Complete only shows 164/214; combining that with Child Status -> Live only
+still shows 164/214 (consistent, since all 164 Complete children are also
+Live); adding a UID search ("06IND") on top narrows further to 84/214,
+confirming all three filters and search compose correctly; Child Status ->
+Dead+Refusal+Migration+Unknown (Live unchecked) shows exactly 5/214 with
+badges reading only "Refusal"/"Migration" (matching the live 4
+Refusal/1 Migration/0 Dead/0 Unknown counts already documented in the
+Child Status feature above); clearing Child Status entirely shows 0/214
+with the existing "No children match the current search/filters." empty
+state (no crash, no fabricated rows); Reset restores all three dropdowns
+and 214/214; Assessment Status -> Not Started alone combined with Forms ->
+SES alone still composes correctly (5/214, 6 header columns); a second
+Reset confirms a clean return to the default state. Zero console errors
+across every step except one isolated, non-reproducing 404 already
+documented as a pre-existing transient artifact in the pass above, not
+caused by this change.
+
 ---
 
 ## SSRS DASHBOARD MODULE - IMPLEMENTED 2026-11-03

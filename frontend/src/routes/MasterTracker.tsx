@@ -47,10 +47,33 @@ import { INSTRUMENT_COLUMNS } from "./Registry";
  * exist yet - it is never shown as, or counted toward, "Not Started".
  */
 
+// Registration Form - the tracker's own additional selectable/displayable
+// column (2026-12-16). Deliberately NOT folded into INSTRUMENT_COLUMNS
+// itself (which also drives Registry.tsx's table/Quick Query pickers and
+// this file's own assessment-completion calculation below) - registration
+// is a prerequisite step, not one of the 10 assessment instruments the
+// Overall Progress / Fully Completed-In Progress-Not Started KPIs count,
+// so adding it here must not change TOTAL_INSTRUMENTS or any completion
+// calculation. Its own status reads the exact same `instrument_status_detail`
+// map (REGISTRY_INSTRUMENT_ENTRIES on the backend already includes
+// "registration", keyed off registration_form_complete) via the existing
+// cellStatus() helper below - no new completion logic.
+//
+// Verified against the live REDCap instrument configuration
+// (REGISTRY_INSTRUMENT_ENTRIES = ALL_INSTRUMENTS + assessment_tool_status +
+// anthropometry, backend/app/ingestion/live_field_map.py) before adding
+// this: that tuple already lists exactly the 11 confirmed-live study forms
+// (Registration, SES, DSEQ, Child Illness History, PAQ-C, Dietary Intake,
+// SSRS Parent/Child/Teacher, Assessment Tool Status, Anthropometry
+// Assessment Form) - the same 11 CLAUDE.md's "CURRENT REDCAP INSTRUMENTS"
+// section documents. INSTRUMENT_COLUMNS already covered the other 10;
+// Registration Form was the only one missing from this dropdown/table.
+const REGISTRATION_COLUMN = { key: "registration", short: "Reg", label: "Registration Form" };
+const TRACKER_INSTRUMENT_COLUMNS = [REGISTRATION_COLUMN, ...INSTRUMENT_COLUMNS];
+
 const TOTAL_INSTRUMENTS = INSTRUMENT_COLUMNS.length;
 
 type TrackerStatus = "complete" | "in_progress" | "not_started";
-type StatusFilter = "all" | TrackerStatus;
 
 function childCounts(child: RegistryChild): { complete: number; inProgress: number } {
   let complete = 0;
@@ -102,39 +125,67 @@ function PendingIntegrationBadge({ label = "Pending Integration" }: { label?: st
   );
 }
 
-const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "complete", label: "Complete" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "not_started", label: "Not Started" },
+const STATUS_OPTIONS: { key: TrackerStatus; label: string }[] = [
+  { key: "complete", label: "Complete" },
+  { key: "in_progress", label: "In Progress" },
+  { key: "not_started", label: "Not Started" },
 ];
 
-const ALL_TEST_KEYS = INSTRUMENT_COLUMNS.map((col) => col.key);
+const ALL_STATUS_KEYS: TrackerStatus[] = STATUS_OPTIONS.map((opt) => opt.key);
 
-/** Whether a child matches the Complete/In Progress/Not Started filter,
- * given the current Test / Assessment multi-selection. When every test is
- * selected (the default) or none is, this is identical to the original
- * single-select behaviour (overall status across all instruments). For a
- * genuine subset, a child matches if ANY of the selected instruments has
- * that status - the Status filter and the multi-select compose, they don't
- * replace one another. */
-function matchesStatusFilter(child: RegistryChild, statusFilter: StatusFilter, selectedTests: string[]): boolean {
-  if (statusFilter === "all") return true;
+const ALL_TEST_KEYS = TRACKER_INSTRUMENT_COLUMNS.map((col) => col.key);
+
+const FORM_OPTIONS = TRACKER_INSTRUMENT_COLUMNS.map((col) => ({ key: col.key, label: col.label }));
+
+/** Whether a child matches a single Complete/In Progress/Not Started status,
+ * given the current Forms multi-selection. When every form is selected (the
+ * default) or none is, this is the overall status across all instruments
+ * (the original single-select behaviour). For a genuine subset, a child
+ * matches if ANY of the selected forms has that status - the two filters
+ * compose, they don't replace one another. */
+function matchesSingleStatus(child: RegistryChild, status: TrackerStatus, selectedTests: string[]): boolean {
   if (selectedTests.length === 0 || selectedTests.length === ALL_TEST_KEYS.length) {
-    return overallState(child) === statusFilter;
+    return overallState(child) === status;
   }
-  return selectedTests.some((key) => cellStatus(child, key) === statusFilter);
+  return selectedTests.some((key) => cellStatus(child, key) === status);
 }
 
-/** Excel-style multi-select checkbox dropdown for the Test / Assessment
- * filter. Selections are staged locally (`pending`) and only committed via
- * Apply, or discarded on outside-click - the committed `selected` value
- * (owned by the parent) is what actually drives filtering/column
- * visibility. */
-function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; onApply: (keys: string[]) => void }) {
+/** Whether a child matches the Assessment Status multi-select. Every status
+ * selected (the default) means no filtering at all (matches the old
+ * single-select's "All" option); none selected means no child can match
+ * (standard Excel-filter semantics - unchecking everything shows nothing);
+ * a genuine subset is an OR across the selected statuses. */
+function matchesAnyStatus(child: RegistryChild, selectedStatuses: TrackerStatus[], selectedTests: string[]): boolean {
+  if (selectedStatuses.length === ALL_STATUS_KEYS.length) return true;
+  if (selectedStatuses.length === 0) return false;
+  return selectedStatuses.some((status) => matchesSingleStatus(child, status, selectedTests));
+}
+
+/** Shared Excel-style multi-select checkbox dropdown, used for all three
+ * Master Tracker top-level filters (Forms, Assessment Status, Child
+ * Status). Selections are staged locally (`pending`) and only committed via
+ * Apply, or discarded on outside-click/reopen - the committed `selected`
+ * value (owned by the parent) is what actually drives
+ * filtering/column-visibility. */
+function MultiSelectDropdown({
+  options,
+  selected,
+  onApply,
+  allLabel,
+  noneLabel,
+  ariaLabel,
+}: {
+  options: { key: string; label: string }[];
+  selected: string[];
+  onApply: (keys: string[]) => void;
+  allLabel: string;
+  noneLabel: string;
+  ariaLabel: string;
+}) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<string[]>(selected);
   const containerRef = useRef<HTMLDivElement>(null);
+  const allKeys = useMemo(() => options.map((opt) => opt.key), [options]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -156,8 +207,7 @@ function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; on
     setPending((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   }
 
-  const buttonLabel =
-    selected.length === ALL_TEST_KEYS.length ? "All Tests" : selected.length === 0 ? "No Tests Selected" : `${selected.length} Selected`;
+  const buttonLabel = selected.length === allKeys.length ? allLabel : selected.length === 0 ? noneLabel : `${selected.length} Selected`;
 
   return (
     <div className="mt-test-multiselect" ref={containerRef}>
@@ -167,6 +217,7 @@ function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; on
         onClick={openDropdown}
         aria-haspopup="true"
         aria-expanded={open}
+        aria-label={ariaLabel}
       >
         {buttonLabel}
         <span className="mt-test-multiselect-caret" aria-hidden="true">
@@ -176,7 +227,7 @@ function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; on
       {open && (
         <div className="mt-test-multiselect-panel">
           <div className="mt-test-multiselect-actions">
-            <button type="button" className="mt-test-multiselect-link" onClick={() => setPending(ALL_TEST_KEYS)}>
+            <button type="button" className="mt-test-multiselect-link" onClick={() => setPending(allKeys)}>
               Select All
             </button>
             <button type="button" className="mt-test-multiselect-link" onClick={() => setPending([])}>
@@ -184,11 +235,11 @@ function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; on
             </button>
           </div>
           <ul className="mt-test-multiselect-list">
-            {INSTRUMENT_COLUMNS.map((col) => (
-              <li key={col.key}>
+            {options.map((opt) => (
+              <li key={opt.key}>
                 <label>
-                  <input type="checkbox" checked={pending.includes(col.key)} onChange={() => toggleOne(col.key)} />
-                  {col.label}
+                  <input type="checkbox" checked={pending.includes(opt.key)} onChange={() => toggleOne(opt.key)} />
+                  {opt.label}
                 </label>
               </li>
             ))}
@@ -216,14 +267,10 @@ function TestMultiSelectDropdown({ selected, onApply }: { selected: string[]; on
  * 4=Migration), never from label text. "Unknown" covers a blank or
  * unrecognised code - it is never assumed to be "Live". */
 type ChildStatusCategory = RegistryChild["child_status_category"];
-type ChildStatusFilter = "all" | ChildStatusCategory;
 
 const CHILD_STATUS_OPTIONS: ChildStatusCategory[] = ["Live", "Dead", "Refusal", "Migration", "Unknown"];
 
-const CHILD_STATUS_FILTER_OPTIONS: { value: ChildStatusFilter; label: string }[] = [
-  { value: "all", label: "All Statuses" },
-  ...CHILD_STATUS_OPTIONS.map((value) => ({ value, label: value })),
-];
+const CHILD_STATUS_DROPDOWN_OPTIONS = CHILD_STATUS_OPTIONS.map((value) => ({ key: value, label: value }));
 
 const CHILD_STATUS_TONE: Record<ChildStatusCategory, string> = {
   Live: "good",
@@ -520,11 +567,12 @@ export default function MasterTracker() {
   const { version, lastUpdated } = useRefresh();
 
   const [search, setSearch] = useState("");
-  // Test / Assessment multi-select - defaults to every instrument selected
-  // ("All Tests"), same default as the old single-select's "all" option.
+  // All three top-level filters are Excel-style multi-selects, each
+  // defaulting to every option selected - preserving the original,
+  // unfiltered initial view.
   const [selectedTests, setSelectedTests] = useState<string[]>(ALL_TEST_KEYS);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [childStatusFilter, setChildStatusFilter] = useState<ChildStatusFilter>("all");
+  const [selectedStatuses, setSelectedStatuses] = useState<TrackerStatus[]>(ALL_STATUS_KEYS);
+  const [selectedChildStatuses, setSelectedChildStatuses] = useState<ChildStatusCategory[]>(CHILD_STATUS_OPTIONS);
   const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -546,17 +594,17 @@ export default function MasterTracker() {
     const needle = search.trim().toLowerCase();
     return children.filter((child) => {
       if (needle && !child.redcap_child_id.toLowerCase().includes(needle)) return false;
-      if (childStatusFilter !== "all" && child.child_status_category !== childStatusFilter) return false;
-      if (!matchesStatusFilter(child, statusFilter, selectedTests)) return false;
+      if (!selectedChildStatuses.includes(child.child_status_category)) return false;
+      if (!matchesAnyStatus(child, selectedStatuses, selectedTests)) return false;
       return true;
     });
-  }, [children, search, selectedTests, statusFilter, childStatusFilter]);
+  }, [children, search, selectedTests, selectedStatuses, selectedChildStatuses]);
 
   // Only the selected instruments' columns are shown in the tracker table -
   // Overall Progress/AVI Files/Actions (and UID/Child Status) always stay.
   // If nothing is selected, the instrument columns are simply hidden.
   const visibleInstrumentColumns = useMemo(
-    () => INSTRUMENT_COLUMNS.filter((col) => selectedTests.includes(col.key)),
+    () => TRACKER_INSTRUMENT_COLUMNS.filter((col) => selectedTests.includes(col.key)),
     [selectedTests],
   );
 
@@ -672,31 +720,30 @@ export default function MasterTracker() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Search by UID / Child ID"
         />
-        <TestMultiSelectDropdown selected={selectedTests} onApply={setSelectedTests} />
-        <select
-          className="ats-pstatus-select"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          aria-label="Status"
-        >
-          {STATUS_FILTER_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <select
-          className="ats-pstatus-select"
-          value={childStatusFilter}
-          onChange={(e) => setChildStatusFilter(e.target.value as ChildStatusFilter)}
-          aria-label="Child Status"
-        >
-          {CHILD_STATUS_FILTER_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+        <MultiSelectDropdown
+          options={FORM_OPTIONS}
+          selected={selectedTests}
+          onApply={setSelectedTests}
+          allLabel="All Forms"
+          noneLabel="No Forms Selected"
+          ariaLabel="Forms"
+        />
+        <MultiSelectDropdown
+          options={STATUS_OPTIONS}
+          selected={selectedStatuses}
+          onApply={(keys) => setSelectedStatuses(keys as TrackerStatus[])}
+          allLabel="All Statuses"
+          noneLabel="No Statuses Selected"
+          ariaLabel="Assessment Status"
+        />
+        <MultiSelectDropdown
+          options={CHILD_STATUS_DROPDOWN_OPTIONS}
+          selected={selectedChildStatuses}
+          onApply={(keys) => setSelectedChildStatuses(keys as ChildStatusCategory[])}
+          allLabel="All Statuses"
+          noneLabel="No Statuses Selected"
+          ariaLabel="Child Status"
+        />
         {/* Site/Centre filter intentionally omitted - this project's REDCap
             data has no Site/Centre field (only `village`, a different,
             already-filterable concept elsewhere in the app). Do not
@@ -704,12 +751,17 @@ export default function MasterTracker() {
         <button
           type="button"
           className="filter-bar-reset"
-          disabled={!search && selectedTests.length === ALL_TEST_KEYS.length && statusFilter === "all" && childStatusFilter === "all"}
+          disabled={
+            !search &&
+            selectedTests.length === ALL_TEST_KEYS.length &&
+            selectedStatuses.length === ALL_STATUS_KEYS.length &&
+            selectedChildStatuses.length === CHILD_STATUS_OPTIONS.length
+          }
           onClick={() => {
             setSearch("");
             setSelectedTests(ALL_TEST_KEYS);
-            setStatusFilter("all");
-            setChildStatusFilter("all");
+            setSelectedStatuses(ALL_STATUS_KEYS);
+            setSelectedChildStatuses(CHILD_STATUS_OPTIONS);
           }}
         >
           Reset
