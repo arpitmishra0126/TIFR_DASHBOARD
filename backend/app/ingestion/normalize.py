@@ -59,6 +59,24 @@ def parse_completion_status(value: str | None) -> str:
     return "not_started"
 
 
+_CHILD_STATUS_CODES = {"1": "Live", "2": "Dead", "3": "Refusal", "4": "Migration"}
+
+
+def classify_child_status(value: str | None) -> str:
+    """Canonical Child Status (Master Tracker, 2026-12-16) for the
+    Registration Form's `baby_status` field - mapped directly from its
+    stored REDCap code (1=Live, 2=Dead, 3=Refusal, 4=Migration), never by
+    matching the resolved bilingual label text (e.g. "Live / जीवित"), per
+    the explicit "use the actual stored REDCap values for mapping, do not
+    rely on text matching against labels" requirement. A blank, missing, or
+    any other/unexpected code maps to "Unknown" - never silently assumed to
+    be "Live".
+    """
+    if value is None:
+        return "Unknown"
+    return _CHILD_STATUS_CODES.get(value.strip(), "Unknown")
+
+
 def parse_date(value: str | None) -> date | None:
     """Parse a REDCap date string (YYYY-MM-DD) into a date object."""
     if not value or not value.strip():

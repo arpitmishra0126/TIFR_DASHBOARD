@@ -6555,6 +6555,68 @@ assessed"/"Not Available" throughout its profile and timeline, never a
 fabricated value; the Master Tracker table scrolled independently showing
 exactly 5 rows at a time with a sticky header.
 
+**Child Status added (2026-12-16) - a new Registration Form field,
+`baby_status` (same field name already existed for a binary Live/Dead
+export-only status, now expanded on the REDCap side to 4 real values: 1=
+Live, 2=Dead, 3=Refusal, 4=Migration):**
+
+- **Backend**: `app/ingestion/normalize.py::classify_child_status(value)`
+  (new) maps `baby_status`'s raw stored REDCap code - **never** the
+  resolved bilingual label text - directly to `"Live"`/`"Dead"`/
+  `"Refusal"`/`"Migration"`, or `"Unknown"` for a blank/unrecognised code
+  (never silently assumed to be Live). `baby_status` was already in
+  `LIVE_FIELDS` (no fetch change needed). `RegistryChild` gained two
+  additive fields: `child_status_category: str` (one of the 5 values
+  above, always set) and `assessment_eligible: bool` (`True` only when
+  `child_status_category == "Live"`) - both computed in
+  `live_dashboard_service.py::_normalize_child()`. The pre-existing
+  `child_status` field (the resolved label text, e.g. "Live / जीवित" minus
+  its Hindi segment) is unchanged and still used as-is by Registry.tsx/
+  DataQuality.tsx - this is purely additive, not a replacement. The
+  Excel/CSV export's own `_is_active()` active-case definition (not "Dead")
+  is unchanged and out of scope for this change.
+- **Master Tracker** (`frontend/src/routes/MasterTracker.tsx`): a new
+  "Child Status" table column (a tone-coded badge: Live=good/green,
+  Dead=critical/red, Refusal/Migration=warning/amber, Unknown=neutral) sits
+  right after UID/Child ID; a new Child Status filter dropdown (All
+  Statuses/Live/Dead/Refusal/Migration/Unknown) sits alongside the existing
+  Test and assessment-Status filters, composes with search and both other
+  filters, and is cleared by Reset. A new `.stat-strip` row (reusing the
+  same shared component Overview/Health History already use for compact
+  counts) shows dynamically-computed Live/Dead/Refusal/Migration/Unknown
+  counts across the whole cohort - never hardcoded, computed client-side
+  from the already-fetched registry data via a `useMemo`. The Child Journey
+  panel's profile strip now shows this same badge (relabelled "Child
+  Status", was "Current Status" showing the raw resolved text).
+- **Assessment completion KPIs scoped to eligible (Live) children only**:
+  "Fully Completed"/"In Progress"/"Not Started" are now computed only over
+  children with `assessment_eligible === true` (Dead/Refusal/Migration
+  excluded from this denominator; Unknown is never folded into Live or
+  counted toward it) - their sublabels now read "X% of N eligible (Live)"
+  instead of "% of total", plus a one-line note under the KPI row making
+  this explicit. "Total Children" is unchanged and still shows the whole
+  registered cohort (all statuses) - a separate, clearly distinct figure
+  from the eligible-Live denominator. All children, whatever their status,
+  remain fully visible/searchable/clickable in the table when "All
+  Statuses" is selected - no record is hidden or deleted; this is a KPI
+  denominator change only, not a visibility change. Existing instrument
+  completion rules (`instrument_status`/`instrument_status_detail`) are
+  completely unchanged - a non-Live child's own per-instrument statuses are
+  never altered or marked complete because of their Child Status.
+Tests: `test_classify_child_status_maps_all_four_stored_codes`,
+`test_classify_child_status_unknown_for_missing_or_unexpected_values` (new,
+`test_normalize.py`); `test_registry_child_status_category_mapped_from_stored_redcap_code`
+(new, `test_live_dashboard_service.py` - covers all 4 real codes + a blank
+"Unknown" case) + an assertion added to the existing registry-resolution
+test. Backend: **232/232 tests pass** (up from 229). Frontend `tsc -b`/
+`npm run build` succeed. Live-verified against a local backend hitting
+live REDCap (214 registered): 209 Live / 4 Refusal / 1 Migration / 0 Dead /
+0 Unknown; all 5 validation Child IDs from the task spec matched their
+expected status exactly (09IND022G/09IND216G/09IND254B/09IND362B =
+Refusal, 09IND264B = Migration); the Child Journey profile endpoint still
+returns correctly for a non-Live (Refusal) child, confirming this change
+does not break the existing Child Journey/profile functionality.
+
 ---
 
 ## SSRS DASHBOARD MODULE - IMPLEMENTED 2026-11-03
@@ -6850,7 +6912,7 @@ The application has previously been verified with:
 - backend tests
 - frontend build
 
-Backend test count: **229/229 passing** (see the dated sections above for what each batch of new tests covers - most recently the 2026-11-25 Master Tracker Child Journey profile endpoint). Frontend `npm run build` succeeds (no `lint` script exists in this project - `npm run build` already runs `tsc -b` + `vite build`).
+Backend test count: **232/232 passing** (see the dated sections above for what each batch of new tests covers - most recently the 2026-12-16 Master Tracker Child Status feature). Frontend `npm run build` succeeds (no `lint` script exists in this project - `npm run build` already runs `tsc -b` + `vite build`).
 
 Do not assume this remains true after changes - run the tests.
 

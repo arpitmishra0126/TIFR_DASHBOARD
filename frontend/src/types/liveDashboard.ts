@@ -87,6 +87,8 @@ export interface RegistryChild {
   age_years: number | null;
   village: string | null;
   child_status: string | null;
+  child_status_category: "Live" | "Dead" | "Refusal" | "Migration" | "Unknown";
+  assessment_eligible: boolean;
   visit_date: string | null;
   registration_complete: boolean;
   instrument_status: Record<string, boolean>;

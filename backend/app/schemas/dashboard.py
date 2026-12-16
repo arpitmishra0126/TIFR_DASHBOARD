@@ -82,6 +82,16 @@ class RegistryChild(BaseModel):
     age_years: int | None
     village: str | None
     child_status: str | None
+    # Canonical Child Status (Master Tracker, 2026-12-16) - one of "Live" /
+    # "Dead" / "Refusal" / "Migration" / "Unknown", mapped directly from the
+    # Registration Form's `baby_status` stored REDCap code (1/2/3/4), not
+    # from the resolved bilingual label text above. Always one of these 5
+    # values - never blank.
+    child_status_category: str = "Unknown"
+    # True only when child_status_category == "Live" - the eligible
+    # denominator for assessment-completion KPIs (Dead/Refusal/Migration are
+    # excluded from that denominator; "Unknown" is never treated as Live).
+    assessment_eligible: bool = False
     visit_date: str | None
     registration_complete: bool
     # Per-instrument completion (all 9 live REDCap instruments, keyed by the

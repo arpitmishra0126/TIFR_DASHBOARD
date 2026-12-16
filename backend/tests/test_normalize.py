@@ -2,6 +2,7 @@ from datetime import date
 
 from app.ingestion.normalize import (
     capitalize_label,
+    classify_child_status,
     compute_age_years,
     parse_complete_flag,
     parse_completion_status,
@@ -42,6 +43,20 @@ def test_parse_completion_status_tri_state():
     assert parse_completion_status("") == "not_started"
     assert parse_completion_status("Complete") == "complete"
     assert parse_completion_status("Unverified") == "in_progress"
+
+
+def test_classify_child_status_maps_all_four_stored_codes():
+    assert classify_child_status("1") == "Live"
+    assert classify_child_status("2") == "Dead"
+    assert classify_child_status("3") == "Refusal"
+    assert classify_child_status("4") == "Migration"
+
+
+def test_classify_child_status_unknown_for_missing_or_unexpected_values():
+    assert classify_child_status(None) == "Unknown"
+    assert classify_child_status("") == "Unknown"
+    assert classify_child_status("5") == "Unknown"
+    assert classify_child_status("Live") == "Unknown"  # must use the stored code, not the label text
 
 
 def test_parse_float_variants():

@@ -6346,6 +6346,48 @@ table.mt-tracker-table td {
   cursor: help;
 }
 
+/* Child Status (2026-12-16) - Registration Form's baby_status, classified
+ * server-side from its stored REDCap code (1=Live/2=Dead/3=Refusal/
+ * 4=Migration), never from label text. */
+.mt-child-status-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: var(--radius-sharp);
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.mt-child-status-good {
+  color: var(--status-good);
+  background: var(--status-good-bg);
+}
+
+.mt-child-status-critical {
+  color: var(--status-critical);
+  background: rgba(208, 59, 59, 0.12);
+}
+
+.mt-child-status-warning {
+  color: var(--status-warning);
+  background: var(--status-warning-bg);
+}
+
+.mt-child-status-neutral {
+  color: var(--text-muted);
+  background: var(--status-neutral-bg);
+}
+
+.mt-eligibility-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin: calc(var(--space-3) * -1) 0 var(--space-4);
+}
+
+.mt-status-strip {
+  margin-bottom: var(--space-4);
+}
+
 .mt-empty-row {
   text-align: center;
   color: var(--text-muted);

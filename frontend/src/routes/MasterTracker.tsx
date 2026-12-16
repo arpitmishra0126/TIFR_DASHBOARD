@@ -109,6 +109,32 @@ const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "not_started", label: "Not Started" },
 ];
 
+/** Registration Form's `baby_status` field, mapped server-side from its
+ * stored REDCap code (classify_child_status - 1=Live/2=Dead/3=Refusal/
+ * 4=Migration), never from label text. "Unknown" covers a blank or
+ * unrecognised code - it is never assumed to be "Live". */
+type ChildStatusCategory = RegistryChild["child_status_category"];
+type ChildStatusFilter = "all" | ChildStatusCategory;
+
+const CHILD_STATUS_OPTIONS: ChildStatusCategory[] = ["Live", "Dead", "Refusal", "Migration", "Unknown"];
+
+const CHILD_STATUS_FILTER_OPTIONS: { value: ChildStatusFilter; label: string }[] = [
+  { value: "all", label: "All Statuses" },
+  ...CHILD_STATUS_OPTIONS.map((value) => ({ value, label: value })),
+];
+
+const CHILD_STATUS_TONE: Record<ChildStatusCategory, string> = {
+  Live: "good",
+  Dead: "critical",
+  Refusal: "warning",
+  Migration: "warning",
+  Unknown: "neutral",
+};
+
+function ChildStatusBadge({ status }: { status: ChildStatusCategory }) {
+  return <span className={`mt-child-status-badge mt-child-status-${CHILD_STATUS_TONE[status]}`}>{status}</span>;
+}
+
 // Screening results this cohort's IAP 2015 classification can produce for
 // each measurement - anything outside "Normal" is a flagged result. Kept as
 // a small display-only lookup, not a second classification implementation -
@@ -204,8 +230,10 @@ function ChildJourneyPanel({ child, onClose }: { child: RegistryChild; onClose: 
             <dd>{child.visit_date ?? "Not Available"}</dd>
           </div>
           <div>
-            <dt>Current Status</dt>
-            <dd>{child.child_status || "Active"}</dd>
+            <dt>Child Status</dt>
+            <dd>
+              <ChildStatusBadge status={child.child_status_category} />
+            </dd>
           </div>
         </dl>
 
@@ -392,6 +420,7 @@ export default function MasterTracker() {
   const [search, setSearch] = useState("");
   const [testFilter, setTestFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [childStatusFilter, setChildStatusFilter] = useState<ChildStatusFilter>("all");
   const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -413,25 +442,42 @@ export default function MasterTracker() {
     const needle = search.trim().toLowerCase();
     return children.filter((child) => {
       if (needle && !child.redcap_child_id.toLowerCase().includes(needle)) return false;
+      if (childStatusFilter !== "all" && child.child_status_category !== childStatusFilter) return false;
       if (statusFilter !== "all") {
         const status = testFilter === "all" ? overallState(child) : cellStatus(child, testFilter);
         if (status !== statusFilter) return false;
       }
       return true;
     });
-  }, [children, search, testFilter, statusFilter]);
+  }, [children, search, testFilter, statusFilter, childStatusFilter]);
 
   const summary = useMemo(() => {
+    const childStatusCounts: Record<ChildStatusCategory, number> = {
+      Live: 0,
+      Dead: 0,
+      Refusal: 0,
+      Migration: 0,
+      Unknown: 0,
+    };
+    // Assessment-completion KPIs are scoped to Live (assessment_eligible)
+    // children only, per the Child Status requirement: Dead/Refusal/
+    // Migration are excluded from this denominator, and "Unknown" is never
+    // silently treated as Live. Every child - whatever their status -
+    // remains visible in the table/export; only this KPI denominator
+    // changes.
+    let eligibleTotal = 0;
     let fullyCompleted = 0;
     let notStarted = 0;
     for (const child of children) {
+      childStatusCounts[child.child_status_category] += 1;
+      if (!child.assessment_eligible) continue;
+      eligibleTotal += 1;
       const state = overallState(child);
       if (state === "complete") fullyCompleted += 1;
       else if (state === "not_started") notStarted += 1;
     }
-    const total = children.length;
-    const inProgress = total - fullyCompleted - notStarted;
-    return { total, fullyCompleted, inProgress, notStarted };
+    const inProgress = eligibleTotal - fullyCompleted - notStarted;
+    return { total: children.length, childStatusCounts, eligibleTotal, fullyCompleted, inProgress, notStarted };
   }, [children]);
 
   const selectedChild = children.find((c) => c.redcap_child_id === selectedChildId) ?? null;
@@ -474,25 +520,38 @@ export default function MasterTracker() {
       {exportError && <p className="refresh-error">Export failed: {exportError}</p>}
 
       <div className="kpi-row mt-summary-row">
-        <KpiCard label="Total Children" value={summary.total} icon={IconUsers} tone="blue" />
+        <KpiCard label="Total Children" value={summary.total} sublabel="All registered children" icon={IconUsers} tone="blue" />
         <KpiCard
           label="Fully Completed"
           value={summary.fullyCompleted}
-          sublabel={`${summary.total ? Math.round((summary.fullyCompleted / summary.total) * 100) : 0}%`}
+          sublabel={`${summary.eligibleTotal ? Math.round((summary.fullyCompleted / summary.eligibleTotal) * 100) : 0}% of ${summary.eligibleTotal} eligible (Live)`}
           tone="aqua"
         />
         <KpiCard
           label="In Progress"
           value={summary.inProgress}
-          sublabel={`${summary.total ? Math.round((summary.inProgress / summary.total) * 100) : 0}%`}
+          sublabel={`${summary.eligibleTotal ? Math.round((summary.inProgress / summary.eligibleTotal) * 100) : 0}% of ${summary.eligibleTotal} eligible (Live)`}
           tone="amber"
         />
         <KpiCard
           label="Not Started"
           value={summary.notStarted}
-          sublabel={`${summary.total ? Math.round((summary.notStarted / summary.total) * 100) : 0}%`}
+          sublabel={`${summary.eligibleTotal ? Math.round((summary.notStarted / summary.eligibleTotal) * 100) : 0}% of ${summary.eligibleTotal} eligible (Live)`}
           tone="neutral"
         />
+      </div>
+      <p className="mt-eligibility-note">
+        Assessment completion KPIs above reflect the {summary.eligibleTotal} assessment-eligible (Live) children only - not the entire
+        cohort. Dead, Refusal and Migration children are excluded from this denominator; see Child Status below.
+      </p>
+
+      <div className="stat-strip mt-status-strip">
+        {CHILD_STATUS_OPTIONS.map((status) => (
+          <div className="stat-block" key={status}>
+            <span className="stat-block-label">{status}</span>
+            <span className="stat-block-value">{summary.childStatusCounts[status]}</span>
+          </div>
+        ))}
       </div>
 
       <div className="ats-pstatus-controls mt-filter-row">
@@ -524,6 +583,18 @@ export default function MasterTracker() {
             </option>
           ))}
         </select>
+        <select
+          className="ats-pstatus-select"
+          value={childStatusFilter}
+          onChange={(e) => setChildStatusFilter(e.target.value as ChildStatusFilter)}
+          aria-label="Child Status"
+        >
+          {CHILD_STATUS_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
         {/* Site/Centre filter intentionally omitted - this project's REDCap
             data has no Site/Centre field (only `village`, a different,
             already-filterable concept elsewhere in the app). Do not
@@ -531,11 +602,12 @@ export default function MasterTracker() {
         <button
           type="button"
           className="filter-bar-reset"
-          disabled={!search && testFilter === "all" && statusFilter === "all"}
+          disabled={!search && testFilter === "all" && statusFilter === "all" && childStatusFilter === "all"}
           onClick={() => {
             setSearch("");
             setTestFilter("all");
             setStatusFilter("all");
+            setChildStatusFilter("all");
           }}
         >
           Reset
@@ -551,6 +623,7 @@ export default function MasterTracker() {
           <thead>
             <tr>
               <th>UID / Child ID</th>
+              <th>Child Status</th>
               <th>Overall Progress</th>
               {INSTRUMENT_COLUMNS.map((col) => (
                 <th key={col.key} title={col.label}>
@@ -570,6 +643,9 @@ export default function MasterTracker() {
                     <button type="button" className="mt-child-link" onClick={() => setSelectedChildId(child.redcap_child_id)}>
                       {child.redcap_child_id}
                     </button>
+                  </td>
+                  <td>
+                    <ChildStatusBadge status={child.child_status_category} />
                   </td>
                   <td className="mt-progress-cell">
                     <div className="mt-progress-text">
@@ -595,7 +671,7 @@ export default function MasterTracker() {
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={INSTRUMENT_COLUMNS.length + 4} className="mt-empty-row">
+                <td colSpan={INSTRUMENT_COLUMNS.length + 5} className="mt-empty-row">
                   No children match the current search/filters.
                 </td>
               </tr>

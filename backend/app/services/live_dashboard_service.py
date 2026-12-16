@@ -29,6 +29,7 @@ from app.ingestion.live_field_map import (
 )
 from app.ingestion.normalize import (
     capitalize_label,
+    classify_child_status,
     compute_age_years,
     parse_complete_flag,
     parse_completion_status,
@@ -226,6 +227,7 @@ def _normalize_child(record: dict, choice_maps: dict[str, ChoiceMap]) -> Registr
         key: parse_completion_status(record.get(field)) for key, field, _ in REGISTRY_INSTRUMENT_ENTRIES
     }
     core_battery_complete = all(parse_complete_flag(record.get(f)) for f in CORE_BATTERY_COMPLETE_FIELDS)
+    child_status_category = classify_child_status(record.get("baby_status"))
     return RegistryChild(
         redcap_child_id=child_id,
         sex=capitalize_label(_resolve_or_raw("baby_gender", record.get("baby_gender"), choice_maps)),
@@ -233,6 +235,8 @@ def _normalize_child(record: dict, choice_maps: dict[str, ChoiceMap]) -> Registr
         age_years=compute_age_years(dob, as_of=_AGE_REFERENCE_DATE),
         village=_resolve_or_raw("village_name", record.get("village_name"), choice_maps),
         child_status=_resolve_or_raw("baby_status", record.get("baby_status"), choice_maps),
+        child_status_category=child_status_category,
+        assessment_eligible=child_status_category == "Live",
         visit_date=visit_date.isoformat() if visit_date else None,
         registration_complete=parse_complete_flag(record.get(REGISTRATION_COMPLETE_FIELD)),
         instrument_status=instrument_status,

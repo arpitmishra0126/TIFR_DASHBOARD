@@ -7,7 +7,7 @@ from app.services.live_dashboard_service import (
     _assessment_tool_status_detail,
     _ats_group_status,
 )
-from tests.fixtures.live_redcap import FIXTURE_METADATA, FakeRedCapRepository, build_fixture_records
+from tests.fixtures.live_redcap import FIXTURE_METADATA, FakeRedCapRepository, _base_record, build_fixture_records
 
 AS_OF = date(2026, 8, 25)
 
@@ -37,7 +37,34 @@ async def test_registry_resolves_choice_labels_and_free_text_village(service: Li
     assert rec1.sex == "Male" # capitalized from REDCap's lowercase 'male' choice label
     assert rec1.village == "Alpha Village" # plain free-text field, not a choice code
     assert rec1.child_status == "Live"
+    assert rec1.child_status_category == "Live"
+    assert rec1.assessment_eligible is True
     assert rec1.registration_complete is True
+
+
+@pytest.mark.asyncio
+async def test_registry_child_status_category_mapped_from_stored_redcap_code(service: LiveDashboardService):
+    """Child Status is classified from baby_status's raw stored code (1/2/3/4),
+    never from resolved label text - see app.ingestion.normalize.classify_child_status.
+    Only Live is assessment_eligible; Dead/Refusal/Migration/Unknown are not."""
+    records = build_fixture_records(AS_OF)
+    records.append(_base_record("REC010", baby_status="2"))  # Dead
+    records.append(_base_record("REC011", baby_status="3"))  # Refusal
+    records.append(_base_record("REC012", baby_status="4"))  # Migration
+    records.append(_base_record("REC013", baby_status=""))  # Unknown (blank)
+    repo = FakeRedCapRepository(FIXTURE_METADATA, records)
+    svc = LiveDashboardService(repo)
+    result = await svc.get_registry()
+    by_id = {c.redcap_child_id: c for c in result.children}
+
+    assert by_id["REC010"].child_status_category == "Dead"
+    assert by_id["REC010"].assessment_eligible is False
+    assert by_id["REC011"].child_status_category == "Refusal"
+    assert by_id["REC011"].assessment_eligible is False
+    assert by_id["REC012"].child_status_category == "Migration"
+    assert by_id["REC012"].assessment_eligible is False
+    assert by_id["REC013"].child_status_category == "Unknown"
+    assert by_id["REC013"].assessment_eligible is False
 
 
 @pytest.mark.asyncio
